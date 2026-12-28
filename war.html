@@ -40,6 +40,8 @@ canvas#map{position:absolute;inset:0;display:block;touch-action:none}
 .toast{padding:7px 12px;border-radius:4px;background:var(--card);color:var(--card-ink);border-left:6px solid var(--accent);box-shadow:0 4px 14px rgba(0,0,0,.35)}
 .toast.bad{border-left-color:var(--bad)}
 .zoom{position:absolute;right:12px;bottom:12px;display:flex;gap:6px;z-index:4}
+#mini{position:absolute;right:12px;bottom:56px;z-index:4;border:2px solid var(--line);border-radius:4px;background:#0b2440;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.4)}
+.selbar{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .zoom .btn{background:var(--paper-2);min-width:36px}
 aside{display:flex;flex-direction:column;min-height:0;border-left:1px solid var(--line);background:var(--paper-2);overflow-y:auto}
 .sec{padding:10px 12px;border-bottom:1px solid var(--line)}
@@ -106,15 +108,17 @@ aside{display:flex;flex-direction:column;min-height:0;border-left:1px solid var(
   <div class="res" id="res"></div>
   <div class="timer" id="timer"></div>
   <button class="btn" id="btnArmy" type="button" title="내 병력을 모두 선택합니다 (A 키)">병력 모두 선택</button>
+  <button class="btn" id="btnIdle" type="button" title="명령 없이 쉬고 있는 병력만 선택합니다 (I 키)">쉬는 병력 선택</button>
   <button class="btn" id="btnHome" type="button" title="수도로 화면을 옮깁니다 (H 키)">수도로</button>
   <button class="btn" id="btnQuit" type="button">나가기</button>
 </header>
 <main>
   <div class="stage" id="stage">
     <canvas id="map"></canvas>
-    <div class="hint" id="hint">왼쪽 클릭: 선택 · 끌기: 여러 병력 선택 · 오른쪽 클릭: 이동/공격 · 오른쪽 끌기·방향키: 화면 이동 · 휠: 확대</div>
+    <div class="hint" id="hint">클릭: 선택 · 병력을 고른 뒤 클릭: 그곳으로 이동/공격 · 끌기·두 손가락 밀기·방향키: 화면 이동 · 두 손가락 벌리기/＋－: 확대</div>
     <div class="toasts" id="toasts"></div>
-    <div class="zoom"><button class="btn" id="zIn" type="button" aria-label="확대">＋</button><button class="btn" id="zOut" type="button" aria-label="축소">－</button></div>
+    <canvas id="mini" title="누르면 그곳으로 화면이 옮겨집니다"></canvas>
+    <div class="zoom"><button class="btn" id="dragMode" type="button" title="끌었을 때 화면을 옮길지, 범위 안의 병력을 고를지 바꿉니다">끌기: 화면 이동</button><button class="btn" id="zIn" type="button" aria-label="확대">＋</button><button class="btn" id="zOut" type="button" aria-label="축소">－</button></div>
   </div>
   <aside>
     <div class="sec" id="selPanel"></div>
@@ -136,7 +140,7 @@ const ERA=[null,
  {n:'목조 건축 시대',cost:{g:120,w:150},t:30,txt:'나무 기둥과 보를 짜 맞추는 가구식 구조로 집과 성을 짓기 시작했습니다. 궁수, 시장, 망루, 성을 쓸 수 있습니다.'},
  {n:'석조·벽돌 시대',cost:{g:200,w:150,s:150},t:45,txt:'돌과 구운 벽돌을 쌓아 올리는 조적식 구조로 튼튼한 성벽과 아치를 만들었습니다. 공방에서 투석기를 만들 수 있습니다.'},
  {n:'철근 콘크리트 시대',cost:{g:300,w:150,s:300},t:60,txt:'누르는 힘에 강한 콘크리트와 당기는 힘에 강한 철근을 하나로 만든 일체식 구조입니다. 건물이 더 튼튼해지고 동시에 지을 수 있는 건물이 늘어납니다.'},
- {n:'철골·초고층 시대',cost:{g:450,w:250,s:400},t:75,txt:'강철 뼈대와 코어, 커튼월로 초고층 건물을 세울 수 있게 되었습니다. 초고층 랜드마크를 완공하면 건설 승리를 거둡니다.'}];
+ {n:'철골·초고층 시대',cost:{g:450,w:250,s:400},t:75,txt:'강철 뼈대와 코어, 커튼월로 초고층 건물을 세울 수 있게 되었습니다. 모든 건물이 가장 튼튼해지고 병력이 가장 강해집니다.'}];
 const BT={
  capital:{n:'수도',ab:'수',hp:5000,cap:10,prod:{g:2.5,w:.6},fire:[18,3,1],terr:2,d:'처음부터 있는 도시의 중심입니다. 무너지면 탈락합니다.'},
  house:{n:'주택',era:1,cost:{w:30},t:10,hp:250,cap:5,prod:{g:.6},on:[0],d:'인구 한도 +5, 세금 수입'},
@@ -146,8 +150,7 @@ const BT={
  market:{n:'시장',era:2,cost:{w:40,s:20},t:20,hp:350,prod:{g:2.5},on:[0],d:'금 생산'},
  tower:{n:'망루',era:2,cost:{w:40,s:40},t:20,hp:900,fire:[10,3,1.2],on:[0,1,2],d:'다가오는 적에게 화살을 쏩니다.'},
  castle:{n:'성',era:2,cost:{g:100,w:80,s:150},t:45,hp:2500,cap:5,fire:[14,3,1],terr:2,on:[0,2],d:'영토 안이나 영토 바로 바깥에 지어 영토를 반경 2칸 넓히고 적을 공격합니다. 수도나 다른 성과 3칸 이상 떨어져야 합니다.'},
- workshop:{n:'공방',era:3,cost:{w:80,s:60},t:30,hp:450,train:['catapult'],on:[0],d:'건물을 부수는 투석기를 만듭니다.'},
- landmark:{n:'초고층 랜드마크',era:5,cost:{g:600,w:300,s:400},t:120,hp:2200,on:[0],win:1,d:'완공하면 건설 승리! 짓는 동안 모두에게 알려집니다.'}};
+ workshop:{n:'공방',era:3,cost:{w:80,s:60},t:30,hp:450,train:['catapult'],on:[0],d:'건물을 부수는 투석기를 만듭니다.'}};
 const UT={
  soldier:{n:'병사',ab:'병',era:1,cost:{g:30,w:20},t:8,hp:100,atk:10,rng:1,spd:1.1,cd:1,bm:.5},
  archer:{n:'궁수',ab:'궁',era:2,cost:{g:30,w:30},t:10,hp:70,atk:8,rng:3,spd:1,cd:1.2,bm:.3},
@@ -296,7 +299,7 @@ function brain(pi){const p=G.P[pi],D=DIFF[p.diff],my=G.B.filter(b=>b.p===pi),cap
   const has=k=>my.filter(b=>b.k===k).length,army=G.U.filter(u=>u.p===pi);
   // 시대 발전
   if(!p.res&&p.era<5&&G.tm>=D.res[p.era+1]&&has('lumber')>=2&&afford(p,ERA[p.era+1].cost))apply(pi,['r']);
-  const lm=p.era>=5&&p.diff>=1&&!has('landmark'),saving=(lm&&!afford(p,BT.landmark.cost))||(!p.res&&p.era<5&&G.tm>=D.res[p.era+1]&&!afford(p,ERA[p.era+1].cost));
+  const saving=(!p.res&&p.era<5&&G.tm>=D.res[p.era+1]&&!afford(p,ERA[p.era+1].cost));
   // 건설
   const want=[];
   if(p.pop>=p.cap-2&&has('house')<14)want.push('house');
@@ -308,7 +311,6 @@ function brain(pi){const p=G.P[pi],D=DIFF[p.diff],my=G.B.filter(b=>b.p===pi),cap
   if(p.era>=2&&has('tower')<p.diff+1)want.push('tower');
   if(p.era>=3&&has('workshop')<1&&p.diff>=1)want.push('workshop');
   if(p.diff>=1&&p.era>=2&&has('castle')<p.era-1+(p.diff>=2?1:0))want.push('castle');
-  if(p.era>=5&&p.diff>=1&&!has('landmark'))want.unshift('landmark');
   for(const k of want){const t=pickTile(pi,k,cap);if(t>=0&&!canBuild(pi,k,t)){apply(pi,['b',k,t]);break}
     if(t<0&&k!=='castle'&&p.era>=2){const ct=pickTile(pi,'castle',cap);if(ct>=0&&!canBuild(pi,'castle',ct)){apply(pi,['b','castle',ct]);break}}}
   // 훈련
@@ -359,7 +361,7 @@ function startHosted(){if(!LOBBY||LOBBY.started)return;LOBBY.started=true;clearI
 function netSend(){if(ROLE!=='host'||!G)return;const now=performance.now();if(now-lastSnap<200)return;lastSnap=now;
   const fullB=G.bv!==lastB||now%2000<200;lastB=G.bv;
   const s={t:'s',tm:+G.tm.toFixed(1),P:G.P.map(p=>[p.g|0,p.w|0,p.s|0,p.era,p.res?[p.res.to,+p.res.p.toFixed(3)]:0,p.pop,p.cap,p.alive?1:0,p.score,p.kills,p.kind==='ai'?1:0]),
-    U:G.U.map(u=>[u.id,UK.indexOf(u.k),u.p,+u.x.toFixed(2),+u.y.toFixed(2),u.hp|0,u.mhp|0]),F:(G.fxNet||[]).slice(-40),ov:G.ownV};
+    U:G.U.map(u=>[u.id,UK.indexOf(u.k),u.p,+u.x.toFixed(2),+u.y.toFixed(2),u.hp|0,u.mhp|0,(!u.path.length&&!u.tgt)?1:0]),F:(G.fxNet||[]).slice(-40),ov:G.ownV};
   if(fullB)s.B=G.B.map(b=>[b.id,BK.indexOf(b.k),b.p,b.i,b.hp|0,b.mhp|0,+b.prog.toFixed(3),b.q.map(k=>UK.indexOf(k)),+b.qp.toFixed(2),b.wait?1:0]);
   if(s.ov!==G.sentOv){s.own=Array.from(G.own);G.sentOv=s.ov}
   G.fxNet=[];for(const c of CONNS)try{c.send(s)}catch(e){}}
@@ -393,7 +395,7 @@ function clientRecv(d){
     beginPlay()}
   else if(d.t==='s'&&V){V.tm=d.tm;d.P.forEach((a,i)=>{const p=V.P[i];if(!p)return;[p.g,p.w,p.s,p.era]=a;p.res=a[4]?{to:a[4][0],p:a[4][1]}:null;p.pop=a[5];p.cap=a[6];p.alive=!!a[7];p.score=a[8];p.kills=a[9];p.kind=a[10]?'ai':'human'});
     const now=performance.now(),old=new Map(V.U.map(u=>[u.id,u]));
-    V.U=d.U.map(a=>{const o=old.get(a[0]),dp=o?drawPos(o,now):null;return{id:a[0],k:UK[a[1]],p:a[2],x:a[3],y:a[4],hp:a[5],mhp:a[6],ox:dp?dp[0]:a[3],oy:dp?dp[1]:a[4],t0:now}});
+    V.U=d.U.map(a=>{const o=old.get(a[0]),dp=o?drawPos(o,now):null;return{id:a[0],k:UK[a[1]],p:a[2],x:a[3],y:a[4],hp:a[5],mhp:a[6],idle:a[7],ox:dp?dp[0]:a[3],oy:dp?dp[1]:a[4],t0:now}});
     if(d.B){V.B=d.B.map(a=>({id:a[0],k:BK[a[1]],p:a[2],i:a[3],hp:a[4],mhp:a[5],prog:a[6],q:a[7].map(k=>UK[k]),qp:a[8],wait:a[9]}));V.bv++}
     if(d.own){V.own=Int8Array.from(d.own);V.ownV++}
     for(const f of d.F)FX.push([...f,now])}
@@ -477,28 +479,39 @@ cv.addEventListener('pointerdown',e=>{if(!V)return;const r=cv.getBoundingClientR
   drag={b:e.button,sx,sy,cx:cam.x,cy:cam.y,moved:false}});
 cv.addEventListener('pointermove',e=>{if(!V)return;const r=cv.getBoundingClientRect(),sx=e.clientX-r.left,sy=e.clientY-r.top;HOV=screen2tile(sx,sy);
   if(!drag)return;const dx=sx-drag.sx,dy=sy-drag.sy;if(Math.abs(dx)+Math.abs(dy)>6)drag.moved=true;
-  if(drag.b===2||drag.b===1){if(drag.moved){cam.x=drag.cx-dx/cam.z;cam.y=drag.cy-dy/cam.z}}
+  if(drag.b===2||drag.b===1||(drag.b===0&&DRAGPAN&&!BUILD)){if(drag.moved){cam.x=drag.cx-dx/cam.z;cam.y=drag.cy-dy/cam.z}}
   else if(drag.b===0&&drag.moved&&!BUILD)BOX=[drag.sx,drag.sy,sx,sy]});
 cv.addEventListener('pointerup',e=>{if(!V||!drag)return;const r=cv.getBoundingClientRect(),sx=e.clientX-r.left,sy=e.clientY-r.top,d=drag;drag=null;
-  if(d.b===0){if(BOX){boxSelect(BOX);BOX=null;return}leftClick(sx,sy,e.shiftKey)}else if(d.b===2&&!d.moved)rightClick(sx,sy)});
-cv.addEventListener('wheel',e=>{e.preventDefault();cam.z=Math.max(.4,Math.min(2.2,cam.z*(e.deltaY<0?1.12:1/1.12)))},{passive:false});
+  if(d.b===0){if(BOX){boxSelect(BOX);BOX=null;return}if(d.moved&&DRAGPAN&&!BUILD)return;leftClick(sx,sy,e.shiftKey)}else if(d.b===2&&!d.moved)rightClick(sx,sy)});
+cv.addEventListener('wheel',e=>{e.preventDefault();
+  // 터치패드: 두 손가락 밀기는 화면 이동, 벌리기/오므리기(ctrl+휠)는 확대. 마우스 휠은 확대
+  if(e.ctrlKey){cam.z=Math.max(.4,Math.min(2.2,cam.z*Math.exp(-e.deltaY*.01)));return}
+  if(e.deltaMode===0&&(Math.abs(e.deltaX)>0||Math.abs(e.deltaY)<40)){cam.x+=e.deltaX/cam.z;cam.y+=e.deltaY/cam.z;return}
+  cam.z=Math.max(.4,Math.min(2.2,cam.z*(e.deltaY<0?1.12:1/1.12)))},{passive:false});
+let DRAGPAN=(()=>{try{return localStorage.getItem('gdw-dragpan')!=='0'}catch(e){return true}})();
+function dragLabel(){$('#dragMode').textContent=DRAGPAN?'끌기: 화면 이동':'끌기: 범위 선택'}
+$('#dragMode').onclick=()=>{DRAGPAN=!DRAGPAN;setS('dragpan',DRAGPAN?'1':'0');dragLabel();toast(DRAGPAN?'끌면 화면이 움직입니다.':'끌면 네모 안의 내 병력을 고릅니다.')};
 function unitAt(sx,sy){let best=null,bd=14;for(const u of V.U){const [px,py]=ROLE==='client'?drawPos(u,performance.now()):[u.x,u.y];const [x,y]=W2S(px,py-.23);const d=Math.hypot(x-sx,y-sy);if(d<bd*cam.z){bd=d/cam.z;best=u}}return best}
 function leftClick(sx,sy,shift){const t=screen2tile(sx,sy);
   if(BUILD){if(t<0)return;cmd(['b',BUILD,t]);if(!shift)BUILD=null;lastPanel='';panel();return}
-  const u=unitAt(sx,sy);if(u&&u.p===ME){SELU=new Set([u.id]);SELB=-1;SELT=-1;panel();return}
-  const b=t>=0?V.B.find(x=>x.i===t):null;SELU=new Set();if(b){SELB=b.id;SELT=-1}else{SELB=-1;SELT=t}panel()}
+  const u=unitAt(sx,sy);if(u&&u.p===ME){if(shift||ADDSEL){SELU.has(u.id)?SELU.delete(u.id):SELU.add(u.id)}else SELU=new Set([u.id]);SELB=-1;SELT=-1;lastPanel='';panel();return}
+  const b=t>=0?V.B.find(x=>x.i===t):null;
+  if(SELU.size&&(!b||b.p!==ME)){rightClick(sx,sy);return}SELU=new Set();if(b){SELB=b.id;SELT=-1}else{SELB=-1;SELT=t}panel()}
 function rightClick(sx,sy){if(BUILD){BUILD=null;panel();return}if(!SELU.size)return;const t=screen2tile(sx,sy);if(t<0)return;const ids=[...SELU];
   const u=unitAt(sx,sy);if(u&&u.p!==ME){cmd(['a',ids,'u',u.id]);ping(t,'#ff6b6b');return}
   const b=V.B.find(x=>x.i===t);if(b&&b.p!==ME){cmd(['a',ids,'b',b.id]);ping(t,'#ff6b6b');return}cmd(['m',ids,t]);ping(t,'#62d394')}
 function ping(t,col){const x=tx_(t),y=ty_(t);(ROLE==='client'?FX:(V.fxDraw=V.fxDraw||[])).push([x-.3,y,x+.3,y,1,performance.now()])}
 function boxSelect(bx){const x0=Math.min(bx[0],bx[2]),x1=Math.max(bx[0],bx[2]),y0=Math.min(bx[1],bx[3]),y1=Math.max(bx[1],bx[3]);SELU=new Set();
   for(const u of V.U)if(u.p===ME){const [x,y]=W2S(u.x,u.y);if(x>=x0&&x<=x1&&y>=y0&&y<=y1)SELU.add(u.id)}SELB=-1;SELT=-1;panel()}
-function selectArmy(){if(!V)return;SELU=new Set(V.U.filter(u=>u.p===ME).map(u=>u.id));SELB=-1;SELT=-1;panel();toast('병력 '+SELU.size+'명을 선택했습니다. 오른쪽 클릭으로 보낼 곳을 고르세요.')}
+let ADDSEL=false;
+const isIdle=u=>ROLE==='client'?!!u.idle:(!u.path.length&&!u.tgt);
+function selectArmy(idle){if(!V)return;SELU=new Set(V.U.filter(u=>u.p===ME&&(!idle||isIdle(u))).map(u=>u.id));SELB=-1;SELT=-1;lastPanel='';panel();
+  toast(SELU.size?(idle?'쉬고 있는 ':'')+'병력 '+SELU.size+'명을 골랐습니다. 지도에서 보낼 곳을 누르세요.':(idle?'쉬고 있는 병력이 없습니다.':'아직 병력이 없습니다. 병영에서 훈련하세요.'),!SELU.size)}
 const myCap=()=>V&&V.B.find(b=>b.p===ME&&b.k==='capital');
-document.addEventListener('keydown',e=>{if(!V||e.target.tagName==='INPUT'||e.target.tagName==='SELECT')return;const k=e.key;const m={ArrowLeft:[-40,0],ArrowRight:[40,0],ArrowUp:[0,-40],ArrowDown:[0,40],a:0,A:0,h:1,H:1};
-  if(k in m){if(m[k]===0)selectArmy();else if(m[k]===1){const c=myCap();if(c)centerOn(c.i)}else{cam.x+=m[k][0]/cam.z;cam.y+=m[k][1]/cam.z}e.preventDefault()}
+document.addEventListener('keydown',e=>{if(!V||e.target.tagName==='INPUT'||e.target.tagName==='SELECT')return;const k=e.key;const m={ArrowLeft:[-40,0],ArrowRight:[40,0],ArrowUp:[0,-40],ArrowDown:[0,40],a:0,A:0,h:1,H:1,i:2,I:2,w:[0,-40],W:[0,-40],s:[0,40],S:[0,40],d:[40,0],D:[40,0]};
+  if(k in m){if(m[k]===0)selectArmy(false);else if(m[k]===2)selectArmy(true);else if(m[k]===1){const c=myCap();if(c)centerOn(c.i)}else{cam.x+=m[k][0]/cam.z;cam.y+=m[k][1]/cam.z}e.preventDefault()}
   if(k==='Escape'){BUILD=null;SELU=new Set();SELB=-1;SELT=-1;panel()}});
-$('#btnArmy').onclick=selectArmy;$('#btnHome').onclick=()=>{const c=myCap();if(c)centerOn(c.i)};
+$('#btnArmy').onclick=()=>selectArmy(false);$('#btnIdle').onclick=()=>selectArmy(true);$('#btnHome').onclick=()=>{const c=myCap();if(c)centerOn(c.i)};
 $('#zIn').onclick=()=>cam.z=Math.min(2.2,cam.z*1.2);$('#zOut').onclick=()=>cam.z=Math.max(.4,cam.z/1.2);
 $('#btnQuit').onclick=()=>openModal('<h2>게임에서 나갈까요?</h2><p>'+(ROLE==='host'?'방장이 나가면 다른 사람들의 게임도 끝납니다.':ROLE==='client'?'나가면 내 나라는 AI가 대신 맡습니다.':'지금 게임은 저장되지 않습니다.')+'</p><div class="row"><button type="button" class="btn" data-act="close">계속 하기</button><button type="button" class="btn pri" data-act="quit">나가기</button></div>');
 
@@ -516,13 +529,14 @@ function panel(){if(!V)return;const p=V.P[ME];let h='';
   if(!p.alive){h='<h3>탈락했습니다</h3><p class="dim">다른 나라들의 대결을 지켜볼 수 있습니다.</p>'}
   else if(BUILD){h='<h3>'+BT[BUILD].n+' 지을 곳 고르기</h3><p class="dim">'+esc(BT[BUILD].d)+'<br>내 영토 안의 알맞은 칸을 누르세요. Shift를 누른 채 클릭하면 계속 지을 수 있습니다. 오른쪽 클릭이나 Esc로 취소합니다.</p>'}
   else if(SELU.size){const us=V.U.filter(u=>SELU.has(u.id));const by={};us.forEach(u=>by[u.k]=(by[u.k]||0)+1);
-    h='<h3>병력 '+us.length+'명</h3><p>'+Object.keys(by).map(k=>UT[k].n+' '+by[k]).join(' · ')+'</p><p class="dim">빈 곳을 오른쪽 클릭하면 이동하면서 만나는 적과 싸웁니다. 적의 건물이나 병력을 오른쪽 클릭하면 그곳을 공격합니다.</p>'}
+    h='<h3>병력 '+us.length+'명</h3><p>'+Object.keys(by).map(k=>UT[k].n+' '+by[k]).join(' · ')+'</p><p class="dim">지도에서 빈 곳을 누르면 그곳으로 가면서 만나는 적과 싸웁니다. 적의 건물이나 병력을 누르면 그곳을 공격합니다. 마우스가 있으면 오른쪽 클릭도 됩니다.</p>'
+      +'<div class="selbar"><button type="button" class="btn" data-act="addsel">'+(ADDSEL?'병력 더하기: 켜짐':'병력 더하기: 꺼짐')+'</button><button type="button" class="btn" data-act="unsel">선택 해제</button></div><p class="dim">병력 더하기를 켜면 내 병력을 누를 때마다 선택에 더해집니다.</p>'}
   else if(SELB>=0){const b=V.B.find(x=>x.id===SELB);if(!b){SELB=-1;return panel()}const d=BT[b.k],own=b.p===ME;
     h='<h3>'+(own?'':esc(V.P[b.p].name)+'의 ')+d.n+'</h3><p class="dim">'+esc(d.d)+'</p>'
      +(b.prog<1?'<div>건설 중 '+Math.round(b.prog*100)+'% (남은 '+Math.ceil((1-b.prog)*d.t)+'초)</div><div class="bar"><span style="width:'+b.prog*100+'%"></span></div>':'<div>내구도 '+Math.round(b.hp)+' / '+Math.round(b.mhp)+'</div><div class="bar"><span style="width:'+b.hp/b.mhp*100+'%"></span></div>');
     if(own&&b.prog>=1&&d.train){h+='<h3 style="margin-top:10px">훈련</h3><div class="blist">'+d.train.map(k=>{const u=UT[k],ok=p.era>=u.era;return '<button type="button" class="bi" data-train="'+k+'"'+(ok?'':' disabled')+'><b>'+u.n+'</b><span class="c">'+costTxt(u.cost)+'</span><span class="d">'+(ok?'체력 '+u.hp+' · 공격 '+u.atk+' · 사거리 '+u.rng+' · '+u.t+'초':ERA[u.era].n+'에 훈련 가능')+'</span></button>'}).join('')+'</div>';
       if(b.q.length)h+='<p>대기열: '+b.q.map(k=>UT[k].n).join(', ')+(b.wait?' <span style="color:#ff9d9d">(인구 한도가 꽉 찼습니다. 주택을 지으세요)</span>':'')+'</p><div class="bar"><span style="width:'+(b.qp||0)*100+'%;background:#7fb3ff"></span></div><div style="margin-top:6px"><button type="button" class="btn" data-act="untrain">마지막 훈련 취소</button></div>'}
-    if(own&&b.k==='capital'){if(p.era<5){const e=ERA[p.era+1];h+='<h3 style="margin-top:10px">시대 발전</h3>'+(p.res?'<div>'+e.n+' 연구 중 '+Math.round(p.res.p*100)+'%</div><div class="bar"><span style="width:'+p.res.p*100+'%"></span></div>':'<button type="button" class="bi" data-act="research"><b>'+e.n+'(으)로</b><span class="c">'+costTxt(e.cost)+'</span><span class="d">'+e.t+'초 · '+esc(e.txt)+'</span></button>')}else h+='<p class="dim">마지막 시대입니다. 초고층 랜드마크를 지어 건설 승리에 도전하세요.</p>'}
+    if(own&&b.k==='capital'){if(p.era<5){const e=ERA[p.era+1];h+='<h3 style="margin-top:10px">시대 발전</h3>'+(p.res?'<div>'+e.n+' 연구 중 '+Math.round(p.res.p*100)+'%</div><div class="bar"><span style="width:'+p.res.p*100+'%"></span></div>':'<button type="button" class="bi" data-act="research"><b>'+e.n+'(으)로</b><span class="c">'+costTxt(e.cost)+'</span><span class="d">'+e.t+'초 · '+esc(e.txt)+'</span></button>')}else h+='<p class="dim">마지막 시대입니다. 가장 강한 병력과 튼튼한 건물로 정복이나 점수 승리에 도전하세요.</p>'}
     if(own&&b.k!=='capital')h+='<div style="margin-top:8px"><button type="button" class="btn" data-act="demolish">'+(b.prog<1?'공사 취소 (75% 돌려받기)':'철거')+'</button></div>'}
   else{h='<h3>건설</h3><p class="dim">'+(SELT>=0?TERN[TERR[SELT]]+' 칸을 골랐습니다. ':'')+'짓고 싶은 건물을 누른 뒤 내 영토(내 색깔 칸)를 누르세요. 동시에 '+buildLimit(p)+'개까지 지을 수 있습니다.</p><div class="blist">'
     +BK.filter(k=>BT[k].cost).map(k=>{const d=BT[k],ok=p.era>=d.era,af=p.g>=(d.cost.g||0)&&p.w>=(d.cost.w||0)&&p.s>=(d.cost.s||0);return '<button type="button" class="bi" data-build="'+k+'"'+(ok&&af?'':' disabled')+'><b>'+d.n+'</b><span class="c">'+costTxt(d.cost)+'</span><span class="d">'+(ok?d.t+'초 · '+esc(d.d):ERA[d.era].n+'에 지을 수 있습니다')+'</span></button>'}).join('')+'</div>'}
@@ -533,6 +547,8 @@ $('#selPanel').addEventListener('click',e=>{const t=e.target.closest('button');i
   else if(t.dataset.act==='research')cmd(['r']);
   else if(t.dataset.act==='untrain')cmd(['c',SELB]);
   else if(t.dataset.act==='demolish'){cmd(['x',SELB]);SELB=-1}
+  else if(t.dataset.act==='addsel'){ADDSEL=!ADDSEL}
+  else if(t.dataset.act==='unsel'){SELU=new Set();ADDSEL=false}
   setTimeout(()=>{lastPanel='';panel()},250)});
 
 /* ===================== 시작 화면, 대기실, 결과 ===================== */
@@ -546,7 +562,7 @@ function showStart(msg){leaveNet();G=null;V=null;
   const opt=(id,lab,vals,sel)=>'<label class="field" for="'+id+'">'+lab+'<select id="'+id+'">'+vals.map(([v,t])=>'<option value="'+v+'"'+(v==sel?' selected':'')+'>'+t+'</option>').join('')+'</select></label>';
   openModal('<div class="eyebrow">중학교 기술·가정 · 건설 기술의 발달</div><h2>건설 대전</h2>'
    +'<p>움집에서 시작해 목조, 석조·벽돌, 철근 콘크리트, 철골·초고층 시대로 건설 기술을 발전시키며 나라를 키웁니다. 건물을 지으려면 시간이 걸리니 순서를 잘 정하세요.</p>'
-   +'<ol class="how"><li><b>정복 승리</b>: 다른 나라의 수도를 모두 무너뜨립니다.</li><li><b>건설 승리</b>: 마지막 시대에 초고층 랜드마크를 먼저 완공합니다.</li><li><b>점수 승리</b>: 시간이 다 되면 점수가 가장 높은 나라가 이깁니다.</li></ol>'
+   +'<ol class="how"><li><b>정복 승리</b>: 다른 나라의 수도를 모두 무너뜨립니다.</li><li><b>점수 승리</b>: 시간이 다 되면 점수가 가장 높은 나라가 이깁니다.</li></ol>'
    +'<div class="grid2" style="margin-top:12px"><label class="field" for="inName">내 이름 (학번과 이름)<input id="inName" maxlength="16" value="'+esc(getS('name'))+'" placeholder="예: 20315 김건설"></label>'
    +'<label class="field" for="inGroup">반 코드 (같은 코드끼리만 만납니다)<input id="inGroup" maxlength="12" value="'+esc(getS('group'))+'" placeholder="예: 2-3"></label></div>'
    +'<h3>설정</h3><div class="grid4">'+opt('oAi','AI 수',[[0,'없음'],[1,'1명'],[2,'2명'],[3,'3명'],[4,'4명'],[5,'5명'],[6,'6명'],[7,'7명']],getS('ai')||2)
@@ -587,7 +603,20 @@ let lastT=performance.now(),acc=0;
 setInterval(()=>{const now=performance.now();let dt=Math.min(1,(now-lastT)/1000);lastT=now;
   if(G&&!G.over&&(ROLE==='solo'||ROLE==='host')){acc+=dt;while(acc>=.1){acc-=.1;step(.1)}
     if(G.fx.length){V.fxDraw=V.fxDraw||[];for(const f of G.fx)V.fxDraw.push([...f,now]);if(ROLE==='host')G.fxNet=(G.fxNet||[]).concat(G.fx);G.fx=[]}netSend()}},50);
-setInterval(()=>{if(V){hud();panel()}},300);
+const mini=$('#mini'),mctx=mini.getContext('2d');let MS=4;
+function drawMini(){if(!V||!TERR){mini.style.display='none';return}mini.style.display='block';const sc=Math.min(200/((W+.5)*SQ3),140/(H*1.5+.5));MS=sc;
+  const w=Math.ceil((W+.5)*SQ3*sc),h=Math.ceil((H*1.5+.5)*sc);if(mini.width!==w){mini.width=w;mini.height=h;mini.style.width=w+'px';mini.style.height=h+'px'}
+  for(let i=0;i<W*H;i++){const x=tx_(i)*sc,y=ty_(i)*sc,o=V.own[i];mctx.fillStyle=o>=0?COLORS[o]:TERC[TERR[i]];mctx.globalAlpha=o>=0?.75:1;mctx.fillRect(x,y,SQ3*sc+1,1.5*sc+1)}mctx.globalAlpha=1;
+  for(const b of V.B){mctx.fillStyle=b.k==='capital'?'#fff':'#1b2a3d';const x=tx_(b.i)*sc,y=ty_(b.i)*sc;mctx.fillRect(x+sc*.4,y+sc*.2,b.k==='capital'?sc*1.4:sc*.9,b.k==='capital'?sc*1.4:sc*.9)}
+  for(const u of V.U){mctx.fillStyle=COLORS[u.p];mctx.beginPath();mctx.arc(u.x*sc+sc,u.y*sc+sc*.75,Math.max(1.5,sc*.45),0,7);mctx.fill();mctx.strokeStyle='#fff';mctx.lineWidth=.6;mctx.stroke()}
+  const k=sc/TS,vx=(cam.x-vw/2/cam.z-TS)*k,vy=(cam.y-vh/2/cam.z-TS)*k;mctx.strokeStyle='#ffc93c';mctx.lineWidth=1.5;mctx.strokeRect(vx,vy,vw/cam.z*k,vh/cam.z*k)}
+let miniDrag=false;
+function miniGo(e){const r=mini.getBoundingClientRect(),x=(e.clientX-r.left)/MS,y=(e.clientY-r.top)/MS;cam.x=x*TS+TS*.5;cam.y=y*TS+TS*.5}
+mini.addEventListener('pointerdown',e=>{miniDrag=true;mini.setPointerCapture(e.pointerId);miniGo(e)});
+mini.addEventListener('pointermove',e=>{if(miniDrag)miniGo(e)});
+mini.addEventListener('pointerup',()=>{miniDrag=false});
+setInterval(()=>{if(V){hud();panel()}drawMini()},300);
+dragLabel();
 window.addEventListener('resize',fit);fit();requestAnimationFrame(render);showStart();
 </script>
 </body>
