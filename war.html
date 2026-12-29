@@ -336,7 +336,10 @@ let PEER=null,CONNS=[],HOSTCONN=null,LOBBY=null,lastSnap=0,lastB=0,clientBv=-1,q
 const netOK=()=>typeof Peer!=='undefined';
 function hash36(s){let h=2166136261;for(const ch of s){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)}return(h>>>0).toString(36)}
 const PFX=()=>'gdw1-'+hash36(($('#inGroup')&&$('#inGroup').value.trim())||getS('group')||'all');
-function makePeer(id){return new Promise((res,rej)=>{let p,opened=false;try{p=id?new Peer(id,PCFG):new Peer(PCFG)}catch(e){rej('fail');return}const to=setTimeout(()=>{try{p.destroy()}catch(e){}rej('timeout')},9000);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let LASTERR='';
+async function makePeer(id){for(let k=0;k<4;k++){try{return await makePeer1(id)}catch(e){LASTERR=e;if(e==='unavailable-id'||e==='browser-incompatible')throw e;if(k<3){startMsg('연결이 잠깐 끊겼습니다. 다시 시도하는 중입니다… ('+(k+2)+'/4)');await sleep(1200*(k+1)+Math.random()*1500)}}}throw LASTERR}
+function makePeer1(id){return new Promise((res,rej)=>{let p,opened=false;try{p=id?new Peer(id,PCFG):new Peer(PCFG)}catch(e){rej('fail');return}const to=setTimeout(()=>{try{p.destroy()}catch(e){}rej('timeout')},15000);
   p.on('open',()=>{opened=true;clearTimeout(to);res(p)});p.on('error',e=>{if(opened)return;clearTimeout(to);try{p.destroy()}catch(x){}rej(e&&e.type||'fail')})})}
 function hostSetup(p,opts){if(PEER&&PEER!==p)try{PEER.destroy()}catch(e){}PEER=p;ROLE='host';CONNS=[];LOBBY={code:opts.code,quick:opts.quick,max:opts.max,ai:opts.ai,diff:opts.diff,limit:opts.limit,players:[{name:myName(),kind:'human'}],started:false,t0:performance.now()};
   p.on('connection',c=>{c.on('open',()=>{});c.on('data',d=>hostRecv(c,d));c.on('close',()=>hostDrop(c))});
@@ -373,21 +376,25 @@ async function joinHost(hostId,myPeer){return new Promise(res=>{let done=false;c
   const onErr=e=>{if(e&&e.type==='peer-unavailable')fin('nohost')};myPeer.on('error',onErr);
   c.on('open',()=>c.send({t:'hello',name:myName()}));
   c.on('data',d=>{if(!d)return;if(d.t==='reject'){try{c.close()}catch(e){}fin(d.why)}else if(d.t==='lobby'){if(!done){HOSTCONN=c;ROLE='client';c.on('close',()=>{if(ROLE==='client'){toast('방장과의 연결이 끊어졌습니다.',1);if(!V||!V.over)showStart('방장과의 연결이 끊어졌습니다. 방장이 나갔거나 인터넷이 끊겼습니다.')}});fin('ok')}clientRecv(d)}else clientRecv(d)})})}
+async function netTest(){if(!netOK()){startMsg('온라인 기능을 불러오지 못했습니다. 인터넷 연결이나 학교 사이트 차단을 확인하세요. (원인: 연결 프로그램을 받지 못함)',1);return}LASTERR='';startMsg('연결 서버에 접속해 보는 중입니다…');const t0=performance.now();
+  try{const p=await makePeer();const ms=Math.round(performance.now()-t0);try{p.destroy()}catch(e){}startMsg('연결 서버에 접속했습니다 ('+ms+'ms). 이 노트북은 온라인 대전을 할 수 있습니다.')}catch(e){startMsg(NETFAIL,1)}}
 async function myClientPeer(){if(PEER&&!PEER.destroyed&&ROLE!=='host')return PEER;PEER=await makePeer();return PEER}
-async function quickMatch(){if(!netOK())return startMsg(NETFAIL,1);startMsg('같은 반 대기실을 찾는 중입니다…');
+async function quickMatch(){if(!netOK())return startMsg(NETFAIL,1);LASTERR='';startMsg('같은 반 대기실을 찾는 중입니다…');await sleep(Math.random()*1500);
   for(let i=1;i<=12;i++){const lid=PFX()+'-q'+i;
     try{const p=await makePeer(lid);hostSetup(p,{quick:true,max:4,ai:0,diff:1,limit:20});
       quickTimer=setInterval(()=>{if(!LOBBY||LOBBY.started){clearInterval(quickTimer);return}const left=Math.ceil(60-(performance.now()-LOBBY.t0)/1000);if(left<=0&&LOBBY.players.length>=2)startHosted();else if($('#qleft'))$('#qleft').textContent=left>0?left+'초 뒤 자동 시작':'친구를 기다리는 중'},1000);return}
     catch(e){if(e!=='unavailable-id'){startMsg(NETFAIL,1);return}}
     try{const mp=await myClientPeer();const r=await joinHost(lid,mp);if(r==='ok')return}catch(e){startMsg(NETFAIL,1);return}}
   startMsg('지금은 모든 대기실이 차 있습니다. 잠시 뒤 다시 눌러 주세요.',1)}
-async function createRoom(){if(!netOK())return startMsg(NETFAIL,1);const o=roomOpts();startMsg('방을 만드는 중입니다…');
+async function createRoom(){if(!netOK())return startMsg(NETFAIL,1);LASTERR='';const o=roomOpts();startMsg('방을 만드는 중입니다…');
   for(let k=0;k<6;k++){const code=String(1000+Math.floor(Math.random()*9000));try{const p=await makePeer(PFX()+'-r'+code);hostSetup(p,{quick:false,code,...o});return}catch(e){if(e!=='unavailable-id'){startMsg(NETFAIL,1);return}}}
   startMsg('방을 만들지 못했습니다. 다시 눌러 주세요.',1)}
-async function joinRoom(){if(!netOK())return startMsg(NETFAIL,1);const code=($('#inCode').value||'').trim();if(!/^\d{4}$/.test(code))return startMsg('방 코드 숫자 4자리를 입력하세요.',1);
+async function joinRoom(){if(!netOK())return startMsg(NETFAIL,1);LASTERR='';const code=($('#inCode').value||'').trim();if(!/^\d{4}$/.test(code))return startMsg('방 코드 숫자 4자리를 입력하세요.',1);
   startMsg('방에 들어가는 중입니다…');try{const mp=await myClientPeer();const r=await joinHost(PFX()+'-r'+code,mp);
     if(r!=='ok')startMsg({nohost:'그 코드의 방이 없습니다. 반 코드와 방 코드를 확인하세요.',full:'방이 가득 찼습니다.',started:'이미 게임이 시작된 방입니다.'}[r]||'들어가지 못했습니다.',1)}catch(e){startMsg(NETFAIL,1)}}
-const NETFAIL='온라인 서버에 연결하지 못했습니다. 인터넷 연결을 확인하세요. 학교 와이파이에서 막혀 있을 수도 있습니다. 혼자 하기는 계속 할 수 있습니다.';
+const NETFAIL0='온라인 서버에 연결하지 못했습니다. 10초쯤 뒤에 다시 눌러 보고, 그래도 안 되면 Ctrl+F5로 새로고침하거나 크롬으로 열어 보세요. 혼자 하기는 계속 할 수 있습니다.';
+const ERRKO={timeout:'응답이 너무 늦음',network:'인터넷 연결 끊김','server-error':'연결 서버 혼잡','socket-error':'연결 통로 막힘','socket-closed':'연결 통로 막힘','browser-incompatible':'이 브라우저는 지원하지 않음',fail:'알 수 없음'};
+Object.defineProperty(window,'NETFAIL',{get:()=>NETFAIL0+(LASTERR?' (원인: '+(ERRKO[LASTERR]||LASTERR)+')':'')});
 function clientRecv(d){
   if(d.t==='lobby'){LOBBY={client:true,list:d.list,you:d.you,max:d.max,code:d.code,quick:d.quick};ME=d.you;showLobby()}
   else if(d.t==='start'){ME=d.you;LOBBY=null;const st=genMap(d.cfg.seed,d.cfg.players.length);
@@ -572,6 +579,7 @@ function showStart(msg){leaveNet();G=null;V=null;
    +'<button type="button" class="mode" data-act="quick"><b>랜덤 매칭</b><small>같은 반 코드의 친구와 자동으로 최대 4명이 모입니다.</small></button>'
    +'<button type="button" class="mode" data-act="create"><b>방 만들기</b><small>방 코드를 친구에게 알려 줍니다. 빈자리는 AI가 채웁니다.</small></button>'
    +'<div class="mode"><b>방 참가</b><label class="field" for="inCode" style="font-weight:400">방 코드 4자리<input id="inCode" maxlength="4" inputmode="numeric"></label><button type="button" class="btn pri" data-act="join" style="margin-top:4px">참가</button></div></div>'
+   +'<div class="row" style="justify-content:flex-start;margin-top:8px"><button type="button" class="btn" data-act="nettest">온라인 연결 시험</button></div>'
    +'<div id="startMsg">'+(msg?'<div class="ex bad">'+esc(msg)+'</div>':'')+'</div>'
    +'<p class="dim" style="font-size:12px;color:#5a6676;margin-top:12px">한 판 최대 8명(사람과 AI 합계). 온라인 대전은 방장 노트북이 게임을 계산하므로, 방장은 게임 창을 띄워 두어야 합니다.'+(netOK()?'':' 지금은 온라인 기능을 불러오지 못해 혼자 하기만 할 수 있습니다.')+'</p>')}
 function saveOpts(){setS('name',myName());setS('group',($('#inGroup').value||'').trim());['ai','diff','limit','max'].forEach(k=>setS(k,$('#o'+k[0].toUpperCase()+k.slice(1)).value))}
@@ -593,6 +601,7 @@ $('#veil').addEventListener('click',e=>{const a=e.target.closest('[data-act]');i
   if(act==='close')closeModal();
   else if(act==='solo'){const o=roomOpts();const pl=[{name:myName(),kind:'human'}];const n=Math.max(1,o.ai);for(let k=0;k<n;k++)pl.push({name:'AI '+(k+1)+' ('+DIFF[o.diff].n+')',kind:'ai',diff:o.diff});
     ROLE='solo';ME=0;newGame({seed:(Math.random()*1e9)|0,players:pl,limit:o.limit});V=G;beginPlay()}
+  else if(act==='nettest')netTest();
   else if(act==='quick')quickMatch();
   else if(act==='create')createRoom();
   else if(act==='join')joinRoom();
